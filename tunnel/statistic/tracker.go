@@ -3,6 +3,7 @@ package statistic
 import (
 	"io"
 	"net"
+	syncatomic "sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/common/atomic"
@@ -22,15 +23,61 @@ type Tracker interface {
 }
 
 type TrackerInfo struct {
-	UUID          uuid.UUID    `json:"id"`
-	Metadata      *C.Metadata  `json:"metadata"`
-	UploadTotal   atomic.Int64 `json:"upload"`
-	DownloadTotal atomic.Int64 `json:"download"`
-	Start         time.Time    `json:"start"`
-	Chain         C.Chain      `json:"chains"`
-	ProviderChain C.Chain      `json:"providerChains"`
-	Rule          string       `json:"rule"`
-	RulePayload   string       `json:"rulePayload"`
+	UUID          uuid.UUID         `json:"id"`
+	Metadata      *C.Metadata       `json:"metadata"`
+	UploadTotal   atomic.Int64      `json:"upload"`
+	DownloadTotal atomic.Int64      `json:"download"`
+	Start         time.Time         `json:"start"`
+	Timing        *ConnectionTiming `json:"timing,omitempty"`
+	Chain         C.Chain           `json:"chains"`
+	ProviderChain C.Chain           `json:"providerChains"`
+	Rule          string            `json:"rule"`
+	RulePayload   string            `json:"rulePayload"`
+	end           syncatomic.Pointer[ConnectionEnd]
+}
+
+// ConnectionTiming stores the Core timestamps that are useful to the host.
+// Offsets are microseconds from Accepted, matching FlClash 0.9.5.
+type ConnectionTiming struct {
+	Accepted  time.Time `json:"accepted"`
+	DnsStart  *int64    `json:"dnsStart,omitempty"`
+	DnsEnd    *int64    `json:"dnsEnd,omitempty"`
+	Routed    *int64    `json:"routed,omitempty"`
+	DialStart *int64    `json:"dialStart,omitempty"`
+	Connected *int64    `json:"connected,omitempty"`
+	TLS       *int64    `json:"tls,omitempty"`
+	DialEnd   *int64    `json:"dialEnd,omitempty"`
+	Decrypted *int64    `json:"decrypted,omitempty"`
+}
+
+type ConnectionEnd struct {
+	Reason  string    `json:"reason"`
+	EndedAt time.Time `json:"endedAt"`
+	Message string    `json:"message,omitempty"`
+}
+
+func (t *ConnectionTiming) Offset(at time.Time) *int64 {
+	offset := at.Sub(t.Accepted).Microseconds()
+	return &offset
+}
+
+// End returns the end record, which is immutable once published.
+func (t *TrackerInfo) End() *ConnectionEnd {
+	return t.end.Load()
+}
+
+func (t *TrackerInfo) markEnded(reason, message string) {
+	if t.End() == nil {
+		t.end.CompareAndSwap(nil, &ConnectionEnd{
+			Reason: reason, EndedAt: time.Now(), Message: message,
+		})
+	}
+}
+
+// CloseTracker records a host-initiated close before the relay can observe it.
+func CloseTracker(t Tracker) error {
+	t.Info().markEnded("local", "")
+	return t.Close()
 }
 
 type tcpTracker struct {
@@ -109,6 +156,7 @@ func (tt *tcpTracker) UnwrapWriter() (io.Writer, []N.CountFunc) {
 }
 
 func (tt *tcpTracker) Close() error {
+	tt.TrackerInfo.markEnded("finished", "")
 	tt.manager.Leave(tt)
 	return tt.Conn.Close()
 }
@@ -118,14 +166,20 @@ func (tt *tcpTracker) Upstream() any {
 }
 
 func NewTCPTracker(conn C.Conn, manager *Manager, metadata *C.Metadata, rule C.Rule, uploadTotal int64, downloadTotal int64, pushToManager bool) *tcpTracker {
+	return NewTCPTrackerWithTiming(conn, manager, metadata, rule, uploadTotal, downloadTotal, pushToManager, nil)
+}
+
+func NewTCPTrackerWithTiming(conn C.Conn, manager *Manager, metadata *C.Metadata, rule C.Rule, uploadTotal int64, downloadTotal int64, pushToManager bool, timing *ConnectionTiming) *tcpTracker {
 	metadata.RemoteDst = conn.RemoteDestination()
 
+	start := time.Now()
 	tt := &tcpTracker{
 		Conn:    conn,
 		manager: manager,
 		TrackerInfo: &TrackerInfo{
 			UUID:          utils.NewUUIDV4(),
-			Start:         time.Now(),
+			Start:         start,
+			Timing:        timing,
 			Metadata:      metadata,
 			Chain:         conn.Chains(),
 			ProviderChain: conn.ProviderChains(),
@@ -203,6 +257,11 @@ func (ut *udpTracker) WriteTo(b []byte, addr net.Addr) (int, error) {
 }
 
 func (ut *udpTracker) Close() error {
+	return ut.CloseWithReason("finished", "")
+}
+
+func (ut *udpTracker) CloseWithReason(reason, message string) error {
+	ut.TrackerInfo.markEnded(reason, message)
 	ut.manager.Leave(ut)
 	return ut.PacketConn.Close()
 }
@@ -212,14 +271,20 @@ func (ut *udpTracker) Upstream() any {
 }
 
 func NewUDPTracker(conn C.PacketConn, manager *Manager, metadata *C.Metadata, rule C.Rule, uploadTotal int64, downloadTotal int64, pushToManager bool) *udpTracker {
+	return NewUDPTrackerWithTiming(conn, manager, metadata, rule, uploadTotal, downloadTotal, pushToManager, nil)
+}
+
+func NewUDPTrackerWithTiming(conn C.PacketConn, manager *Manager, metadata *C.Metadata, rule C.Rule, uploadTotal int64, downloadTotal int64, pushToManager bool, timing *ConnectionTiming) *udpTracker {
 	metadata.RemoteDst = conn.RemoteDestination()
 
+	start := time.Now()
 	ut := &udpTracker{
 		PacketConn: conn,
 		manager:    manager,
 		TrackerInfo: &TrackerInfo{
 			UUID:          utils.NewUUIDV4(),
-			Start:         time.Now(),
+			Start:         start,
+			Timing:        timing,
 			Metadata:      metadata,
 			Chain:         conn.Chains(),
 			ProviderChain: conn.ProviderChains(),

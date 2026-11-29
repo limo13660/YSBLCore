@@ -315,7 +315,11 @@ func preHandleMetadata(metadata *C.Metadata) error {
 	return nil
 }
 
-func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err error) {
+func resolveMetadata(metadata *C.Metadata) (C.Proxy, C.Rule, error) {
+	return resolveMetadataTimed(metadata, nil)
+}
+
+func resolveMetadataTimed(metadata *C.Metadata, timing *statistic.ConnectionTiming) (proxy C.Proxy, rule C.Rule, err error) {
 	if metadata.SpecialProxy != "" {
 		var exist bool
 		proxy, exist = proxies[metadata.SpecialProxy]
@@ -339,7 +343,13 @@ func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err erro
 			if !resolved && metadata.Host != "" && !metadata.Resolved() {
 				ctx, cancel := context.WithTimeout(resolver.WithInitiator(context.Background(), resolver.InitiatorRule), resolver.DefaultDNSTimeout)
 				defer cancel()
+				if timing != nil {
+					timing.DnsStart = timing.Offset(time.Now())
+				}
 				ip, err := resolver.ResolveIP(ctx, metadata.Host)
+				if timing != nil {
+					timing.DnsEnd = timing.Offset(time.Now())
+				}
 				if err != nil {
 					log.Debugln("[DNS] resolve %s error: %s", metadata.Host, err.Error())
 				} else {
@@ -447,6 +457,7 @@ func handleUDPConn(packet C.PacketAdapter) {
 		return sender
 	})
 	if !loaded {
+		timing := &statistic.ConnectionTiming{Accepted: time.Now()}
 		dial := func() (C.PacketConn, C.WriteBackProxy, error) {
 			originMetadata := metadata  // save origin metadata
 			metadata = metadata.Clone() // don't modify PacketAdapter's metadata
@@ -458,26 +469,31 @@ func handleUDPConn(packet C.PacketAdapter) {
 
 			_ = preHandleMetadata(metadata) // error was pre-checked
 
-			proxy, rule, err := resolveMetadata(metadata)
+			proxy, rule, err := resolveMetadataTimed(metadata, timing)
 			if err != nil {
 				log.Warnln("[UDP] Parse metadata failed: %s", err.Error())
 				return nil, nil, err
 			}
 
+			timing.Routed = timing.Offset(time.Now())
 			dialMetadata := metadata.Pure()
 			ctx, cancel := context.WithTimeout(context.Background(), C.DefaultUDPTimeout)
 			defer cancel()
+			timing.DialStart = timing.Offset(time.Now())
 			rawPc, err := retry(ctx, func(ctx context.Context) (C.PacketConn, error) {
 				return proxy.ListenPacketContext(ctx, dialMetadata)
 			}, func(err error) {
 				logMetadataErr(metadata, rule, proxy, err)
 			})
+			dialEnd := time.Now()
+			timing.DialEnd = timing.Offset(dialEnd)
 			if err != nil {
+				notifyDialFailure(metadata, rule, proxy, err, timing, dialEnd)
 				return nil, nil, err
 			}
 			logMetadata(metadata, rule, rawPc)
 
-			pc := statistic.NewUDPTracker(rawPc, statistic.DefaultManager, metadata, rule, 0, 0, true)
+			pc := statistic.NewUDPTrackerWithTiming(rawPc, statistic.DefaultManager, metadata, rule, 0, 0, true, timing)
 
 			sender.AddMapping(originMetadata, dialMetadata)
 			oAddrPort := dialMetadata.AddrPort()
@@ -501,6 +517,7 @@ func handleUDPConn(packet C.PacketAdapter) {
 }
 
 func handleTCPConn(connCtx C.ConnContext) {
+	accepted := time.Now()
 	if !isHandle(connCtx.Metadata().Type) {
 		_ = connCtx.Conn().Close()
 		return
@@ -552,12 +569,14 @@ func handleTCPConn(connCtx C.ConnContext) {
 		}()
 	}
 
-	proxy, rule, err := resolveMetadata(metadata)
+	timing := &statistic.ConnectionTiming{Accepted: accepted}
+	proxy, rule, err := resolveMetadataTimed(metadata, timing)
 	if err != nil {
 		log.Warnln("[Metadata] parse failed: %s", err.Error())
 		return
 	}
 
+	timing.Routed = timing.Offset(time.Now())
 	dialMetadata := metadata
 	if len(metadata.Host) > 0 {
 		if node, ok := resolver.DefaultHosts.Search(metadata.Host, false); ok {
@@ -574,6 +593,7 @@ func handleTCPConn(connCtx C.ConnContext) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), C.DefaultTCPTimeout)
 	defer cancel()
+	timing.DialStart = timing.Offset(time.Now())
 	remoteConn, err := retry(ctx, func(ctx context.Context) (remoteConn C.Conn, err error) {
 		remoteConn, err = proxy.DialContext(ctx, dialMetadata)
 		if err != nil {
@@ -608,12 +628,15 @@ func handleTCPConn(connCtx C.ConnContext) {
 	}, func(err error) {
 		logMetadataErr(metadata, rule, proxy, err)
 	})
+	dialEnd := time.Now()
+	timing.DialEnd = timing.Offset(dialEnd)
 	if err != nil {
+		notifyDialFailure(metadata, rule, proxy, err, timing, dialEnd)
 		return
 	}
 	logMetadata(metadata, rule, remoteConn)
 
-	remoteConn = statistic.NewTCPTracker(remoteConn, statistic.DefaultManager, metadata, rule, int64(peekLen), 0, true)
+	remoteConn = statistic.NewTCPTrackerWithTiming(remoteConn, statistic.DefaultManager, metadata, rule, int64(peekLen), 0, true, timing)
 	defer func(remoteConn C.Conn) {
 		_ = remoteConn.Close()
 	}(remoteConn)

@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"sync"
+	"time"
 
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
@@ -12,6 +13,20 @@ func init() {
 	statistic.IsDirect = func(name string) bool {
 		proxy, ok := AllProxies()[name]
 		return ok && proxy.Type() == C.Direct
+	}
+}
+
+// DialFailureNotify lets an embedding host record requests that fail before
+// they become statistic trackers. It is intentionally an optional hook so the
+// core keeps the upstream tunnel behaviour when no host is attached.
+type DialFailureNotify func(metadata *C.Metadata, rule C.Rule, proxy C.Proxy, err error, timing *statistic.ConnectionTiming, failedAt time.Time)
+
+var DefaultDialFailureNotify DialFailureNotify
+
+func notifyDialFailure(metadata *C.Metadata, rule C.Rule, proxy C.Proxy, err error, timing *statistic.ConnectionTiming, failedAt time.Time) {
+	notify := DefaultDialFailureNotify
+	if notify != nil {
+		notify(metadata, rule, proxy, err, timing, failedAt)
 	}
 }
 
@@ -102,6 +117,13 @@ func ProvidersSnapshot() map[string]P.ProxyProvider {
 	configMux.RLock()
 	defer configMux.RUnlock()
 	return providers
+}
+
+// RulesSnapshot reads the current immutable rule slice under the config lock.
+func RulesSnapshot() []C.Rule {
+	configMux.RLock()
+	defer configMux.RUnlock()
+	return rules
 }
 
 // RuleProvidersSnapshot is ProvidersSnapshot for rule providers.
