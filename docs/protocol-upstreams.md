@@ -37,7 +37,9 @@ YSBLCore 使用 Cronet Go wrapper 连接 Naive，不直接编译或嵌入 NaiveP
 ```sh
 go test ./transport/brook ./transport/juicity ./adapter/...
 go test ./...
-go test -tags with_naive ./...
+CGO_ENABLED=0 go test -tags=with_naive,with_purego ./adapter ./adapter/outbound ./transport/brook ./transport/juicity ./config ./dns ./tunnel
 ```
+
+macOS 的 Naive 静态链接测试通过客户端 `core` 模块运行。该模块引用含 Cronet 头文件和链接库的发行模块。
 
 客户端 GitHub Actions 每次构建会从 `YSBL_CORE_REPOSITORY` 的 `YSBL_CORE_REF`（当前为 `main`）强制 fetch 最新远程分支，并以该提交构建，不使用仓库中固定的子模块指针。
