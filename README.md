@@ -1,124 +1,92 @@
-<h1 align="center">
-  <img src="Meta.png" alt="Meta Kennel" width="200">
-  <br>Meta Kernel<br>
-</h1>
+# Concord
 
-<h3 align="center">Another Mihomo Kernel.</h3>
+Concord is a proxy core written in Rust. It reads Clash profiles, routes connections by rules through proxy groups to
+an outbound protocol, and runs either on its own or inside an application over a control API. Across its published
+benchmarks against the Go cores mihomo and `sing-box`, it averages 16% more throughput, 31% less CPU for the same work
+and 56% less memory; the worst single result among those three is 19.6% more CPU per GB than `sing-box`, on SOCKS5
+UDP over TUN in a Windows virtual machine (see [Performance](#performance)). It also includes capabilities mihomo does
+not ship, notably HTTPS interception (MITM) with Surge, Loon, Quantumult X and Stash modules, and a NaiveProxy outbound.
 
-## YSBLCore / Mihomo Meta baseline
+## Highlights
 
-YSBLCore tracks the official [MetaCubeX/mihomo `Meta` branch](https://github.com/MetaCubeX/mihomo/tree/Meta).
-The current baseline is `v1.19.34` (official Mihomo commit `0455d0d28c4526937380505153e65a843d8612e8`).
-Upstream protocol implementations, including Sudoku, are used directly. The
-YSBLCore-specific changes are limited to the embedding hooks and protocol
-extensions that were already part of the client baseline; they must be kept
-when syncing a newer official Meta release.
+- **Your existing Clash profiles, with stricter handling.** Clash rules, proxy groups (including `smart`), providers
+  and DNS. A node Concord cannot build or does not support is set aside with a structured warning (`concord -t`)
+  instead of failing the whole profile.
+- **HTTPS interception (MITM) and module compatibility** *(not in mihomo)*. Optional MITM for listed hosts, with
+  header, URL and body rewrites (`jq` filters, Map Local and request-body mocks), QuickJS scripts (`http-request`,
+  `http-response`, `rule` and `dns`), `URL-REGEX`, `USER-AGENT` and `SCRIPT` rules, REJECT variants, and native reading
+  of Surge `.sgmodule`, Loon plugins, Quantumult X snippets and Stash `.stoverride`.
+- **Broad protocol coverage and server inbounds.** Outbounds: Shadowsocks, ShadowsocksR, VMess, VLESS with REALITY,
+  Trojan, AnyTLS, Snell (up to v6), Hysteria, Hysteria2, TUIC, ShadowQUIC, mieru, WireGuard (with AmneziaWG options),
+  OpenVPN, MASQUE, Tailscale, NaiveProxy *(not in mihomo)*, Gost relay, SSH, SOCKS5 and HTTP; over WebSocket, gRPC,
+  HTTP/2, HTTPUpgrade, xhttp, ShadowTLS, JLS, gost-plugin and sing-mux; with ECH and browser TLS fingerprints. The same
+  executable also runs protocol server inbounds (`listeners` for Shadowsocks, VMess, VLESS with Vision, Trojan, AnyTLS,
+  TUIC, Hysteria2 with masquerade, ShadowTLS v1–v3, sing-mux and Mux.Cool).
+- **Built-in TUN.** A single native Rust userspace TCP/IP stack (CUBIC, Reno and BBR) on macOS, Linux, Windows and
+  Android, beside mixed, HTTP, SOCKS, redirect and TProxy listeners.
+- **Control and embedding API.** JSON-RPC 2.0 with live streams, described by [`schema/api.json`](schema/api.json), and
+  the Clash REST API for dashboards such as metacubexd, zashboard and yacd.
 
-The Flutter client owns listener and TUN lifecycle. Core configuration updates
-therefore update routing, proxies and rules in place; they do not recreate an
-active TUN interface. `StopListener` is reserved for an explicit VPN stop or
-shutdown. Existing YSBLCore protocol extensions remain enabled, including
-Mieru, Naive, Brook and Juicity, and must not be removed when syncing upstream changes.
+## Performance
 
-<p align="center">
-  <a href="https://goreportcard.com/report/github.com/MetaCubeX/mihomo">
-    <img src="https://goreportcard.com/badge/github.com/MetaCubeX/mihomo?style=flat-square">
-  </a>
-  <img src="https://img.shields.io/github/go-mod/go-version/MetaCubeX/mihomo/Alpha?style=flat-square">
-  <a href="https://github.com/MetaCubeX/mihomo/releases">
-    <img src="https://img.shields.io/github/release/MetaCubeX/mihomo/all.svg?style=flat-square">
-  </a>
-  <a href="https://github.com/MetaCubeX/mihomo">
-    <img src="https://img.shields.io/badge/release-Meta-00b4f0?style=flat-square">
-  </a>
-</p>
+| Platform and path | Compared with | Throughput | CPU | Memory | Worst single result |
+|---|---|---|---|---|---|
+| Linux, SOCKS5 port | mihomo | +17% | -25% | -49% | +3.1% CPU, `ss-aes128` upload (tie) |
+| Linux, OpenVPN outbound | mihomo | +51% | -53% | -53% | none behind |
+| Linux, WireGuard outbound | mihomo | +29% | -40% | — | none behind |
+| Linux, TUN, `direct` | `sing-box` | +30% | -12% | -64% | +19.4% CPU, UDP request/response |
+| macOS, SOCKS5 port | mihomo | +11% | -35% | -67% | -7.8% new connections/s, `direct` (not judged) |
+| macOS, TUN | `sing-box` | +2% | -11% | -46% | -4.9% download throughput, Shadowsocks 2022 (tie) |
+| Windows (ARM64 VM), TUN | `sing-box` | +5% | -13% | -67% | +19.6% CPU, SOCKS5 UDP |
+| Android (Snapdragon 888), `direct` | FlClash's mihomo core | — | -45% | -55% | none behind |
+| Android (Snapdragon 888), proxied | FlClash's mihomo core | — | -31% | -49% | none behind |
+| Android (Snapdragon 888), proxied | SFA (`sing-box`) | — | -43% | -45% | none behind |
+| Android emulator | SFA (`sing-box`) | +10% | -15% | -42% | -3.7% upload throughput, MTU 9000 (tie) |
 
-## Features
+Geometric mean of Concord-to-other ratios over the row's published results, ties and deficits included (the opening
+figures take all rows together, and a memory range counts as its smaller saving); throughput and CPU cover bytes,
+transactions and new connections, CPU is the measured core's own, not the proxy server's, and latency, fairness and the
+phone's link-bound rates are left out. Figures, method and
+[what is not covered yet](docs/performance.md#not-covered-yet): [docs/performance.md](docs/performance.md).
 
-- Local HTTP/HTTPS/SOCKS server with authentication support
-- VMess, VLESS, Shadowsocks, Trojan, Snell, TUIC, Hysteria, Sudoku, Naive, Brook, and Juicity protocol support
-- Built-in DNS server that aims to minimize DNS pollution attack impact, supports DoH/DoT upstream and fake IP.
-- Rules based off domains, GEOIP, IPCIDR or Process to forward packets to different nodes
-- Remote groups allow users to implement powerful rules. Supports automatic fallback, load balancing or auto select node
-  based off latency
-- Remote providers, allowing users to get node lists remotely instead of hard-coding in config
-- Netfilter TCP redirecting. Deploy Mihomo on your Internet gateway with `iptables`.
-- Comprehensive HTTP RESTful API controller
+## Platforms
 
-## Dashboard
+| Platform | Architectures | Form |
+|---|---|---|
+| macOS | arm64, x86_64 | Executable `concord` |
+| Linux | arm64, x86_64 | Executable `concord` |
+| Windows | arm64, x86_64 | Executable `concord.exe` |
+| Android | arm64, armv7, x86_64 | Library `libconcord.so` |
 
-A web dashboard with first-class support for this project has been created; it can be checked out at [metacubexd](https://github.com/MetaCubeX/metacubexd).
+## Build And Run
 
-## Configration example
-
-Configuration example is located at [/docs/config.yaml](https://github.com/MetaCubeX/mihomo/blob/Alpha/docs/config.yaml).
-
-## Docs
-
-Documentation can be found in [mihomo Docs](https://wiki.metacubex.one/).
-
-## For development
-
-Requirements:
-[Go 1.20 or newer](https://go.dev/dl/)
-
-Build mihomo:
-
-```shell
-git clone https://github.com/MetaCubeX/mihomo.git
-cd mihomo && go mod download
-go build
+```sh
+git clone https://github.com/concord-net/concord
+cd concord
+cargo build --release -p concord-desktop
+target/release/concord run -c config.yaml
 ```
 
-Set go proxy if a connection to GitHub is not possible:
+| Option | Meaning |
+|---|---|
+| `-c`, `--config <file>` | The Clash profile to run (default: `config.yaml` in the home directory) |
+| `-d`, `--directory <dir>` | The home directory (default: `~/.config/concord`) |
+| `-h`, `--help` | Print the options |
 
-```shell
-go env -w GOPROXY=https://goproxy.io,direct
-```
+To validate a profile without running it and print JSON warnings, run `concord -t -c <file>` (add `--android` to check
+it as the Android build loads it).
 
-Build with gvisor tun stack:
+[docs/usage.md](docs/usage.md) covers building on Windows, running as a server, the home directory, geodata, reloading
+and dashboards.
 
-```shell
-go build -tags with_gvisor
-```
+Applications can also embed Concord, as a child process on desktop or as `libconcord.so` on Android, and drive it
+through the JSON-RPC API. [FlClash](https://github.com/chen08209/FlClash) is built this way.
 
-Build with Naive outbound support and dynamic Cronet loading:
+## Compatibility
 
-```shell
-CGO_ENABLED=0 go build -tags 'with_naive with_purego'
-```
-
-Naive requires a platform-matching Cronet shared library at runtime. Place `libcronet.so`, `libcronet.dylib`, or `libcronet.dll` next to the executable or in the platform library search path. Builds without `with_naive` still recognize Naive configuration and return an explicit unsupported-build error.
-
-### IPTABLES configuration
-
-Work on Linux OS which supported `iptables`
-
-```yaml
-# Enable the TPROXY listener
-tproxy-port: 9898
-
-iptables:
-  enable: true # default is false
-  inbound-interface: eth0 # detect the inbound interface, default is 'lo'
-```
-
-## Debugging
-
-Check [wiki](https://wiki.metacubex.one/api/#debug) to get an instruction on using debug
-API.
-
-## Credits
-
-- [Dreamacro/clash](https://github.com/Dreamacro/clash)
-- [SagerNet/sing-box](https://github.com/SagerNet/sing-box)
-- [riobard/go-shadowsocks2](https://github.com/riobard/go-shadowsocks2)
-- [v2ray/v2ray-core](https://github.com/v2ray/v2ray-core)
-- [WireGuard/wireguard-go](https://github.com/WireGuard/wireguard-go)
-- [yaling888/clash-plus-pro](https://github.com/yaling888/clash)
+[docs/compatibility.md](docs/compatibility.md) lists where Concord differs from mihomo.
 
 ## License
 
-This software is released under the GPL-3.0 license.
-
-**In addition, any downstream projects not affiliated with `MetaCubeX` shall not contain the word `mihomo` in their names.**
+GPL-3.0-or-later; see [LICENSE](LICENSE). Code and designs taken from other projects are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
