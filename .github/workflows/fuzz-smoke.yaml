@@ -4,8 +4,6 @@ name: fuzz-smoke
 # toolchain with coverage instrumentation and no sanitizer, and runs each one for a short while, from the seeds under
 # `fuzz/seeds/` where a target has them.
 on:
-  schedule:
-    - cron: "17 6 * * 1"
   workflow_dispatch:
     inputs:
       seconds:

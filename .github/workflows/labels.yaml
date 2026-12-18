@@ -1,12 +1,6 @@
 name: labels
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/labels.json
-      - .github/workflows/labels.yaml
   workflow_dispatch:
 
 permissions:

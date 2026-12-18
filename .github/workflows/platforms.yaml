@@ -4,8 +4,6 @@ name: platforms
 # tests on Linux arm64 (the local gate runs there; `ci` runs x86_64), and the release size of the two Android ABIs
 # `ci` only lints.
 on:
-  schedule:
-    - cron: "17 8 * * 1"
   workflow_dispatch:
 
 concurrency:

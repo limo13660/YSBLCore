@@ -3,8 +3,6 @@ name: bench-smoke
 # Proves the bench harness still runs end to end: one short round of the quick tier against mihomo. A hosted runner
 # is noisy and shared, so no number from this run is read or compared (`.agents/performance.md`, How To Measure).
 on:
-  schedule:
-    - cron: "17 7 * * 1"
   workflow_dispatch:
 
 concurrency:

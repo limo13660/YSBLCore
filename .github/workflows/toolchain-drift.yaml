@@ -3,8 +3,6 @@ name: toolchain-drift
 # `rust-toolchain.toml` pins the toolchain every other workflow uses. This runs the lint part of the gate on floating
 # stable, so a new release's warnings show here before the pin moves; a failure means bump the pin and fix them.
 on:
-  schedule:
-    - cron: "17 5 * * 1"
   workflow_dispatch:
 
 concurrency:

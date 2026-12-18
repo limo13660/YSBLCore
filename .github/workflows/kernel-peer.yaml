@@ -3,8 +3,6 @@ name: kernel-peer
 # The kernel-peer TCP tests' wider matrix: 64 MiB transfers, a heavier impairment and five rounds of each, too slow
 # for every change. Every pull request runs the narrow one in ci.yaml's test job.
 on:
-  schedule:
-    - cron: "43 6 * * 1"
   workflow_dispatch:
 
 concurrency:

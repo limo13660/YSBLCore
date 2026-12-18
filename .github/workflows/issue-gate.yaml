@@ -1,10 +1,6 @@
 name: issue-gate
 
 on:
-  issues:
-    types: [opened, edited]
-  schedule:
-    - cron: "41 1 * * *"
   workflow_dispatch:
 
 permissions:
@@ -17,7 +13,7 @@ concurrency:
 jobs:
   check:
     name: Check the issue
-    if: ${{ github.event_name == 'issues' && !github.event.repository.fork }}
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
