@@ -538,13 +538,13 @@
       "naive",
       "brook",
       "juicity",
-      "trusttunnel"
+      "trusttunnel",
+      "sudoku"
     ],
     "t2": [
       "tailscale",
       "easytier",
-      "zerotier",
-      "sudoku"
+      "zerotier"
     ]
   },
   "group-types": [

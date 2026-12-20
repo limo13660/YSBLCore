@@ -37,6 +37,7 @@ mod ss;
 mod ssh;
 mod ssr;
 pub mod stack;
+mod sudoku;
 mod tlsmap;
 mod trojan;
 mod trusttunnel;

@@ -292,8 +292,12 @@ paths, fields, status codes, `Authorization: Bearer` secret and CORS. The differ
 
 ## Not Supported
 
+Sudoku outbounds are supported for the panel's TCP/raw mode. The native Rust implementation covers the
+Sudoku table encoding, KIP handshake, directional AEAD records and TCP target opening. HTTPMask camouflage,
+table rotation, UoT and session multiplexing remain pending and are not enabled by the core yet.
+
 - Outbound types, networks, TLS options and Shadowsocks plugins outside Concord's scope (among them easytier,
-  zerotier, sudoku, kcp, restls and kcptun): the node is set aside with a warning,
+  zerotier, kcp, restls and kcptun): the node is set aside with a warning,
   also when the TLS option is given in xhttp `download-settings`. The full lists are the `T2_*` constants in
   `crates/config/src/proxy/parse.rs`.
 - A provider's `override.override-expr`: the provider gets no proxies and a warning, because its nodes must not run

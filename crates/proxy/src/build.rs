@@ -52,6 +52,7 @@ fn build_kind(def: &ProxyDef, ctx: &BuildCtx) -> Result<Arc<dyn Outbound>, Build
         ProxyKind::Brook(opts) => Ok(crate::brook::build(def, opts, ctx)),
         ProxyKind::Juicity(opts) => crate::juicity::build(def, opts, ctx),
         ProxyKind::TrustTunnel(opts) => crate::trusttunnel::build(def, opts, ctx),
+        ProxyKind::Sudoku(opts) => crate::sudoku::build(def, opts, ctx),
         ProxyKind::OpenVpn(opts) => crate::openvpn::build(def, opts, ctx),
         ProxyKind::Ssr(opts) => crate::ssr::build(def, opts, ctx),
         ProxyKind::Snell(opts) => crate::snell::build(def, opts, ctx),

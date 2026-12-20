@@ -50,6 +50,7 @@ pub enum OutboundKind {
     Brook,
     Juicity,
     TrustTunnel,
+    Sudoku,
 }
 
 impl OutboundKind {
@@ -87,6 +88,7 @@ impl OutboundKind {
             OutboundKind::Brook => "Brook",
             OutboundKind::Juicity => "Juicity",
             OutboundKind::TrustTunnel => "TrustTunnel",
+            OutboundKind::Sudoku => "Sudoku",
         }
     }
 
@@ -130,6 +132,7 @@ impl OutboundKind {
             | OutboundKind::Brook
             | OutboundKind::Juicity
             | OutboundKind::TrustTunnel => false,
+            OutboundKind::Sudoku => false,
         }
     }
 }

@@ -19,6 +19,7 @@ fn minimal(kind: &str) -> Value {
         "tuic" | "juicity" => {
             json!({"uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "password": "p"})
         }
+        "sudoku" => json!({"key": "sudoku-test-key"}),
         "masque" => {
             json!({"private-key": "invalid", "public-key": "invalid", "ip": "10.0.0.2"})
         }

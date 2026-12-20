@@ -695,6 +695,26 @@ pub struct TrustTunnelOpts {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SudokuOpts {
+    pub server: String,
+    pub port: u16,
+    pub key: String,
+    pub aead_method: String,
+    pub padding_min: u8,
+    pub padding_max: u8,
+    pub table_type: String,
+    pub custom_table: String,
+    pub custom_tables: Vec<String>,
+    pub enable_pure_downlink: bool,
+    pub http_mask: bool,
+    pub http_mask_mode: String,
+    pub http_mask_tls: bool,
+    pub http_mask_host: String,
+    pub path_root: String,
+    pub multiplex: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProxyKind {
     Direct(DirectOpts),
     Reject(RejectOpts),
@@ -723,6 +743,7 @@ pub enum ProxyKind {
     Brook(BrookOpts),
     Juicity(Box<JuicityOpts>),
     TrustTunnel(Box<TrustTunnelOpts>),
+    Sudoku(Box<SudokuOpts>),
 }
 
 impl ProxyKind {
@@ -755,6 +776,7 @@ impl ProxyKind {
             ProxyKind::Brook(_) => "brook",
             ProxyKind::Juicity(_) => "juicity",
             ProxyKind::TrustTunnel(_) => "trusttunnel",
+            ProxyKind::Sudoku(_) => "sudoku",
         }
     }
 
@@ -788,6 +810,7 @@ impl ProxyKind {
             ProxyKind::Brook(o) => Some((&o.server, o.port)),
             ProxyKind::Juicity(o) => Some((&o.server, o.port)),
             ProxyKind::TrustTunnel(o) => Some((&o.server, o.port)),
+            ProxyKind::Sudoku(o) => Some((&o.server, o.port)),
         }
     }
 }
