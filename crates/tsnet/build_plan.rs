@@ -291,6 +291,22 @@ pub fn go_environment(
         .chain(OUTPUT)
         .filter_map(|name| Some(((*name).to_string(), caller(name)?)))
         .collect();
+    // Go's proxy resolver does not read ALL_PROXY, while the project documents
+    // all_proxy as the shared proxy setting used for dependency downloads.
+    if let Some(proxy) = caller("ALL_PROXY").or_else(|| caller("all_proxy")) {
+        let has_http_proxy = environment
+            .iter()
+            .any(|(key, _)| key == "HTTP_PROXY" || key == "http_proxy");
+        let has_https_proxy = environment
+            .iter()
+            .any(|(key, _)| key == "HTTPS_PROXY" || key == "https_proxy");
+        if !has_http_proxy {
+            environment.push(("HTTP_PROXY".to_string(), proxy.clone()));
+        }
+        if !has_https_proxy {
+            environment.push(("HTTPS_PROXY".to_string(), proxy));
+        }
+    }
     let mut set = |name: &str, value: OsString| environment.push((name.to_string(), value));
     for (name, value) in fetched.iter().filter(|(_, value)| !value.is_empty()) {
         set(name, value.into());

@@ -428,6 +428,32 @@ fn an_unset_variable_stays_unset() {
 }
 
 #[test]
+fn all_proxy_is_adapted_for_go_dependency_downloads() {
+    let environment = build_plan::go_environment(
+        |name| (name == "all_proxy").then(|| "http://127.0.0.1:6789".into()),
+        &[],
+        &target("macos", "aarch64"),
+        &Compiler {
+            program: PathBuf::from("/bin/clang"),
+            command: "clang".to_string(),
+            link_flags: None,
+        },
+        Path::new("/work"),
+    );
+
+    assert!(
+        environment
+            .iter()
+            .any(|(name, value)| { name == "HTTP_PROXY" && value == "http://127.0.0.1:6789" })
+    );
+    assert!(
+        environment
+            .iter()
+            .any(|(name, value)| { name == "HTTPS_PROXY" && value == "http://127.0.0.1:6789" })
+    );
+}
+
+#[test]
 fn the_library_is_named_as_the_loader_looks_for_it() {
     assert_eq!(
         build_plan::library_name(std::env::consts::OS),
