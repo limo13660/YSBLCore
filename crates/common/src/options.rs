@@ -1,6 +1,6 @@
 use std::{ops::Deref, sync::Arc};
 
-pub const DEFAULT_TEST_URL: &str = "https://www.gstatic.com/generate_204";
+pub const DEFAULT_TEST_URL: &str = "https://cp.cloudflare.com/generate_204";
 
 /// A delay test's URL as a node's history is keyed by it: trimmed and never blank.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
