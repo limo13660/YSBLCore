@@ -1,5 +1,6 @@
 mod gost_relay;
 use self::gost_relay::gost_relay_opts;
+mod juicity;
 mod ss;
 use self::ss::parse_ss;
 mod tls;
@@ -17,7 +18,7 @@ mod wireguard;
 use self::wireguard::parse_wireguard;
 
 use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use indexmap::IndexMap;
 use serde_json::Value;
 
@@ -54,8 +55,12 @@ pub const T1_PROXY_TYPES: &[&str] = &[
     "gost-relay",
     "naive",
     "easytier",
+    "brook",
+    "juicity",
+    "trusttunnel",
+    "sudoku",
 ];
-pub const T2_PROXY_TYPES: &[&str] = &["tailscale", "zerotier", "sudoku", "trusttunnel"];
+pub const T2_PROXY_TYPES: &[&str] = &["tailscale", "zerotier"];
 
 const T0_NETWORKS: &[&str] = &["ws", "grpc", "h2", "http"];
 const T1_NETWORKS: &[&str] = &["xhttp", "httpupgrade"];
@@ -248,6 +253,139 @@ fn parse_typed(
         "shadowquic" => ProxyKind::ShadowQuic(Box::new(parse_shadowquic(f)?)),
         "naive" => ProxyKind::Naive(Box::new(naive::parse(f, caps)?)),
         "easytier" => ProxyKind::EasyTier(Box::new(easytier::parse(f)?)),
+        "brook" => {
+            let (server, port) = server_port(f)?;
+            let password = f.req_string("password")?;
+            if server.is_empty() || port == 0 || password.is_empty() {
+                return Err(ConfigError::new("brook requires a server, port and password").into());
+            }
+            ProxyKind::Brook(BrookOpts {
+                server,
+                port,
+                password,
+                udp_over_tcp: f.boolean("udp-over-tcp")?,
+            })
+        }
+        "juicity" => ProxyKind::Juicity(Box::new(juicity::parse(f, caps)?)),
+        "trusttunnel" => {
+            let (server, port) = server_port(f)?;
+            if server.is_empty() || port == 0 {
+                return Err(ConfigError::new("trusttunnel requires a server and port").into());
+            }
+            let quic = f.boolean("quic")?;
+            let mut tls = tls_without_reality(f, "sni", caps)?;
+            tls.enabled = true;
+            let protocol = if quic { "h3" } else { "h2" };
+            if tls.alpn.is_empty() {
+                tls.alpn = vec![protocol.to_string()];
+            } else if !tls.alpn.iter().any(|entry| entry == protocol) {
+                return Err(
+                    ConfigError::new(format!("trusttunnel requires ALPN {protocol}")).into(),
+                );
+            }
+            ProxyKind::TrustTunnel(Box::new(TrustTunnelOpts {
+                server,
+                port,
+                tls,
+                quic,
+                username: f.string("username")?,
+                password: f.string("password")?,
+                health_check: f.boolean("health-check")?,
+                congestion_controller: f.string("congestion-controller")?,
+                cwnd: f.u32("cwnd")?,
+                bbr_profile: f.string("bbr-profile")?,
+                max_connections: f.u32("max-connections")?,
+                min_streams: f.u32("min-streams")?,
+                max_streams: f.u32("max-streams")?,
+            }))
+        }
+        "sudoku" => {
+            let (server, port) = server_port(f)?;
+            let key = f.req_string("key")?;
+            if server.is_empty() || port == 0 || key.is_empty() {
+                return Err(ConfigError::new("sudoku requires a server, port and key").into());
+            }
+            let aead_method = f.string("aead-method")?;
+            let padding_min = f.loose("padding-min", 10u8)?;
+            let padding_max = f.loose("padding-max", 30u8)?;
+            if padding_min > 100 || padding_max > 100 || padding_max < padding_min {
+                return Err(ConfigError::new("sudoku padding range is invalid").into());
+            }
+            let table_type = f.string("table-type")?;
+            let custom_table = f.string("custom-table")?;
+            let custom_tables = f.strings("custom-tables")?;
+            let http_mask = f.opt_bool("http-mask")?.unwrap_or(true);
+            let http_mask_mode = f.string("http-mask-mode")?;
+            let http_mask_tls = f.boolean("http-mask-tls")?;
+            let http_mask_host = f.string("http-mask-host")?;
+            let path_root = f.string("path-root")?;
+            let multiplex = f.string("multiplex")?;
+            let enable_pure_downlink = f.opt_bool("enable-pure-downlink")?.unwrap_or(true);
+            if !custom_table.is_empty() || !custom_tables.is_empty() {
+                return quarantine("sudoku custom table rotation is not implemented yet");
+            }
+            if matches!(
+                table_type.as_str(),
+                "up_ascii_down_entropy" | "up_entropy_down_ascii"
+            ) {
+                return quarantine("sudoku directional tables are not implemented yet");
+            }
+            for key in [
+                "http-mask",
+                "http-mask-mode",
+                "http-mask-tls",
+                "http-mask-host",
+                "path-root",
+            ] {
+                f.ignore(
+                    key,
+                    "Sudoku HTTPMask is not implemented yet; raw TCP is used",
+                );
+            }
+            f.ignore("multiplex", "Sudoku multiplex is not implemented yet");
+            if !enable_pure_downlink {
+                f.ignore(
+                    "enable-pure-downlink",
+                    "packed Sudoku downlink is not implemented yet",
+                );
+            }
+            if !matches!(
+                table_type.as_str(),
+                "" | "prefer_ascii"
+                    | "prefer_entropy"
+                    | "up_ascii_down_entropy"
+                    | "up_entropy_down_ascii"
+            ) {
+                return Err(ConfigError::new("sudoku table-type is invalid").into());
+            }
+            if !matches!(
+                aead_method.as_str(),
+                "" | "aes-128-gcm" | "chacha20-poly1305" | "none"
+            ) {
+                return Err(ConfigError::new("sudoku aead-method is invalid").into());
+            }
+            if !matches!(multiplex.as_str(), "" | "off" | "auto" | "on") {
+                return Err(ConfigError::new("sudoku multiplex is invalid").into());
+            }
+            ProxyKind::Sudoku(Box::new(SudokuOpts {
+                server,
+                port,
+                key,
+                aead_method,
+                padding_min,
+                padding_max,
+                table_type,
+                custom_table,
+                custom_tables,
+                enable_pure_downlink,
+                http_mask,
+                http_mask_mode,
+                http_mask_tls,
+                http_mask_host,
+                path_root,
+                multiplex,
+            }))
+        }
         _ => return quarantine(format!("unknown proxy type '{type_name}'")),
     };
     Ok((kind, common, smux))
@@ -1024,10 +1162,20 @@ mod tests {
 
     #[test]
     fn unsupported_things_are_quarantined_not_rejected() {
-        for kind in ["zerotier", "sudoku", "trusttunnel"] {
+        for kind in ["zerotier"] {
             let reason = quarantined(json!({"name": "n", "type": kind}));
             assert!(reason.contains(kind), "{reason}");
         }
+        assert!(matches!(
+            parse(json!({
+                "name": "sudoku",
+                "type": "sudoku",
+                "server": "127.0.0.1",
+                "port": 443,
+                "key": "secret"
+            })),
+            Ok(ProxyParse::Ok(_))
+        ));
         assert!(
             quarantined(json!({"name": "n", "type": "mystery"})).contains("unknown proxy type")
         );

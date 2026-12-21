@@ -537,13 +537,15 @@
       "rematch",
       "gost-relay",
       "naive",
-      "easytier"
+      "easytier",
+      "brook",
+      "juicity",
+      "trusttunnel",
+      "sudoku"
     ],
     "t2": [
       "tailscale",
-      "zerotier",
-      "sudoku",
-      "trusttunnel"
+      "zerotier"
     ]
   },
   "group-types": [
