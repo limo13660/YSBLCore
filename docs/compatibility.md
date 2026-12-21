@@ -339,7 +339,7 @@ paths, fields, status codes, `Authorization: Bearer` secret and CORS. The differ
 ## Not Supported
 
 - Outbound types, networks, TLS layers and Shadowsocks plugins outside Concord's scope (among them zerotier,
-  sudoku, kcp, restls, tlsmirror and kcptun): the node is set aside with a warning, also when Restls is asked for in
+  kcp, restls, tlsmirror and kcptun): the node is set aside with a warning, also when Restls is asked for in
   xhttp `download-settings`. As in mihomo, only vmess, vless, trojan and anytls read `restls-opts`, and only when it
   sets a `password`, `version-hint` or `restls-script`; only vmess reads `tlsmirror-opts`, and only when it sets a
   `primary-key`. The lists of types, networks and plugins are the `T2_*` constants in
@@ -581,6 +581,9 @@ paths, fields, status codes, `Authorization: Bearer` secret and CORS. The differ
   (the core mihomo embeds has no peer discovery either). Two nodes of one profile, or of one provider, may not share a
   `state-dir`, and names that differ only in case count as one directory on every platform; nodes of different
   providers are not compared.
+- **YSBL extensions:** `brook`, `juicity`, `trusttunnel` and `sudoku` are native Rust outbounds carried by YSBLCore.
+  Sudoku currently uses its raw TCP transport and reports unsupported HTTP masking or custom table options as
+  profile warnings, while the other three protocols retain their configured TLS and transport options.
 - **mieru:** both transports work against mihomo's mieru listener; the UDP transport with a `dialer-proxy` is
   rejected when the node is built, and padding statistics are approximated. The listener does not remember which
   users a source address authenticated: unless `user-hint-is-mandatory` is set, a connection that no hinted user

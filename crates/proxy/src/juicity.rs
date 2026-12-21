@@ -175,6 +175,7 @@ fn transport(opts: &JuicityOpts) -> Arc<quinn::TransportConfig> {
             &opts.bbr_profile,
             if opts.cwnd == 0 { 10 } else { opts.cwnd },
         ),
+        limit: None,
     }
     .build()
 }
@@ -238,7 +239,7 @@ pub(super) fn build(
 mod tests {
     use std::future::poll_fn;
 
-    use concord_common::{Initiator, PacketBuf};
+    use concord_common::{Initiator, PacketBuf, PacketSessionExt};
     use concord_config::{Capabilities, ProxyParse, parse_proxy};
     use concord_tls::TrustStore;
     use serde_json::json;
