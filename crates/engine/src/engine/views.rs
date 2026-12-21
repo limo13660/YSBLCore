@@ -89,15 +89,11 @@ impl Engine {
             ss_plugins: config.ss_plugins,
             congestion_controllers: Congestion::NAMES.to_vec(),
             features: Features {
-                mitm: true,
+                mitm: self.shared.host.mitm,
                 ech: config.ech,
                 system_stack: false,
             },
         }
-    }
-
-    pub fn clock_offset_nanos(&self) -> i64 {
-        self.shared.clock.nanos()
     }
 
     pub async fn general(&self) -> Option<GeneralView> {
@@ -239,8 +235,10 @@ impl Engine {
         proxy: String,
         urls: Vec<String>,
         timeout: i64,
+        reuse: Option<String>,
     ) -> OutboundIpResult {
-        self.prober.outbound_ip(&proxy, &urls, timeout).await
+        let reuse = reuse.as_deref();
+        self.prober.outbound_ip(&proxy, &urls, timeout, reuse).await
     }
 
     pub async fn probe_services(

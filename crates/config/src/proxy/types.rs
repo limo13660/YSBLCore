@@ -740,6 +740,7 @@ pub enum ProxyKind {
     Ssh(SshOpts),
     ShadowQuic(Box<ShadowQuicOpts>),
     Naive(Box<NaiveOpts>),
+    EasyTier(Box<super::EasyTierOpts>),
     Brook(BrookOpts),
     Juicity(Box<JuicityOpts>),
     TrustTunnel(Box<TrustTunnelOpts>),
@@ -773,6 +774,7 @@ impl ProxyKind {
             ProxyKind::Ssh(_) => "ssh",
             ProxyKind::ShadowQuic(_) => "shadowquic",
             ProxyKind::Naive(_) => "naive",
+            ProxyKind::EasyTier(_) => "easytier",
             ProxyKind::Brook(_) => "brook",
             ProxyKind::Juicity(_) => "juicity",
             ProxyKind::TrustTunnel(_) => "trusttunnel",
@@ -786,7 +788,8 @@ impl ProxyKind {
             | ProxyKind::Reject(_)
             | ProxyKind::Dns(_)
             | ProxyKind::Rematch(_)
-            | ProxyKind::WireGuard(_) => None,
+            | ProxyKind::WireGuard(_)
+            | ProxyKind::EasyTier(_) => None,
             ProxyKind::Masque(o) => Some((&o.server, o.port)),
             ProxyKind::OpenVpn(o) => Some((&o.server, o.port)),
 

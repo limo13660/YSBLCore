@@ -11,6 +11,7 @@ mod ctx;
 mod dgram;
 mod direct;
 mod dns;
+mod easytier;
 mod gost_relay;
 mod http;
 mod hysteria;

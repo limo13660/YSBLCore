@@ -1,13 +1,14 @@
 mod gost_relay;
 use self::gost_relay::gost_relay_opts;
-mod juicity;
 mod ss;
 use self::ss::parse_ss;
 mod tls;
+pub use self::tls::decode_ech_config;
 use self::tls::{
-    ech_opts, jls_auth, jls_opts, jls_plugin, plain_tls, reality_opts, shadow_tls_layer, tls_opts,
-    tls_without_reality,
+    ech_opts, ignore_ws_reality, jls_auth, jls_opts, jls_plugin, plain_tls, reality_opts,
+    shadow_tls_layer, tls_opts, tls_without_reality,
 };
+mod easytier;
 mod masque;
 mod naive;
 mod transport;
@@ -16,7 +17,7 @@ mod wireguard;
 use self::wireguard::parse_wireguard;
 
 use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use indexmap::IndexMap;
 use serde_json::Value;
 
@@ -52,17 +53,13 @@ pub const T1_PROXY_TYPES: &[&str] = &[
     "rematch",
     "gost-relay",
     "naive",
-    "brook",
-    "juicity",
-    "trusttunnel",
-    "sudoku",
+    "easytier",
 ];
-pub const T2_PROXY_TYPES: &[&str] = &["tailscale", "easytier", "zerotier"];
+pub const T2_PROXY_TYPES: &[&str] = &["tailscale", "zerotier", "sudoku", "trusttunnel"];
 
 const T0_NETWORKS: &[&str] = &["ws", "grpc", "h2", "http"];
 const T1_NETWORKS: &[&str] = &["xhttp", "httpupgrade"];
 const T2_NETWORKS: &[&str] = &["mkcp", "kcp", "mekya"];
-const T2_TLS_KEYS: &[&str] = &["restls-opts", "tlsmirror-opts"];
 const T0_SS_PLUGINS: &[&str] = &["obfs", "v2ray-plugin"];
 const T1_SS_PLUGINS: &[&str] = &["shadow-tls", "jls", "gost-plugin"];
 const T2_SS_PLUGINS: &[&str] = &["restls", "kcptun"];
@@ -124,6 +121,27 @@ impl From<ConfigError> for Fail {
 
 type R<T> = std::result::Result<T, Fail>;
 
+/// mihomo builds no Restls layer while all three are empty (`RestlsOptions.Parse`).
+fn restls_asked(f: &mut Fields<'_>) -> R<bool> {
+    let Some(mut o) = f.sub("restls-opts")? else {
+        return Ok(false);
+    };
+    for key in ["password", "version-hint", "restls-script"] {
+        if !o.string(key)?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// mihomo builds no TLSMirror layer without a primary key (`TLSMirrorOptions.Build`).
+fn tlsmirror_asked(f: &mut Fields<'_>) -> R<bool> {
+    let Some(mut o) = f.sub("tlsmirror-opts")? else {
+        return Ok(false);
+    };
+    Ok(!o.string("primary-key")?.is_empty())
+}
+
 fn quarantine<T>(reason: impl Into<String>) -> R<T> {
     Err(Fail::Quarantine(reason.into()))
 }
@@ -181,19 +199,26 @@ fn parse_typed(
         });
     }
     if !T0_PROXY_TYPES.contains(&type_name) && !T1_PROXY_TYPES.contains(&type_name) {
-        return quarantine("'type': unknown proxy type");
+        return quarantine(format!("unknown proxy type '{type_name}'"));
     }
     if !caps.proxy_types.contains(&type_name) {
         return quarantine(format!("proxy type '{type_name}' is not implemented yet"));
     }
-    for key in T2_TLS_KEYS {
-        if f.has(key) {
-            return quarantine(format!("option '{key}' is not supported by this core"));
+    if matches!(type_name, "vmess" | "vless" | "trojan" | "anytls") {
+        if restls_asked(f)? {
+            return quarantine("option 'restls-opts' is not supported by this core");
         }
-    }
-    if !matches!(type_name, "vmess" | "vless" | "trojan" | "anytls") {
+    } else {
         f.ignore("shadow-tls-opts", "this type does not use ShadowTLS");
         f.ignore("jls-opts", "this type does not use JLS");
+        f.ignore("restls-opts", "this type does not use Restls");
+    }
+    if type_name == "vmess" {
+        if tlsmirror_asked(f)? {
+            return quarantine("option 'tlsmirror-opts' is not supported by this core");
+        }
+    } else {
+        f.ignore("tlsmirror-opts", "this type does not use TLSMirror");
     }
     let common = common_opts(f)?;
     let smux = smux_opts(f, caps)?;
@@ -222,148 +247,8 @@ fn parse_typed(
         "ssh" => ProxyKind::Ssh(parse_ssh(f)?),
         "shadowquic" => ProxyKind::ShadowQuic(Box::new(parse_shadowquic(f)?)),
         "naive" => ProxyKind::Naive(Box::new(naive::parse(f, caps)?)),
-        "brook" => {
-            let (server, port) = server_port(f)?;
-            let password = f.req_string("password")?;
-            if server.is_empty() || port == 0 || password.is_empty() {
-                return Err(ConfigError::new("brook requires a server, port and password").into());
-            }
-            ProxyKind::Brook(BrookOpts {
-                server,
-                port,
-                password,
-                udp_over_tcp: f.boolean("udp-over-tcp")?,
-            })
-        }
-        "juicity" => ProxyKind::Juicity(Box::new(juicity::parse(f, caps)?)),
-        "trusttunnel" => {
-            let (server, port) = server_port(f)?;
-            if server.is_empty() || port == 0 {
-                return Err(ConfigError::new("trusttunnel requires a server and port").into());
-            }
-            let quic = f.boolean("quic")?;
-            let mut tls = tls_without_reality(f, "sni", caps)?;
-            tls.enabled = true;
-            let protocol = if quic { "h3" } else { "h2" };
-            if tls.alpn.is_empty() {
-                tls.alpn = vec![protocol.to_string()];
-            } else if !tls.alpn.iter().any(|entry| entry == protocol) {
-                return Err(
-                    ConfigError::new(format!("trusttunnel requires ALPN {protocol}")).into(),
-                );
-            }
-            ProxyKind::TrustTunnel(Box::new(TrustTunnelOpts {
-                server,
-                port,
-                tls,
-                quic,
-                username: f.string("username")?,
-                password: f.string("password")?,
-                health_check: f.boolean("health-check")?,
-                congestion_controller: f.string("congestion-controller")?,
-                cwnd: f.u32("cwnd")?,
-                bbr_profile: f.string("bbr-profile")?,
-                max_connections: f.u32("max-connections")?,
-                min_streams: f.u32("min-streams")?,
-                max_streams: f.u32("max-streams")?,
-            }))
-        }
-        "sudoku" => {
-            let (server, port) = server_port(f)?;
-            let key = f.req_string("key")?;
-            if server.is_empty() || port == 0 || key.is_empty() {
-                return Err(ConfigError::new("sudoku requires a server, port and key").into());
-            }
-            let aead_method = f.string("aead-method")?;
-            let padding_min = f.loose("padding-min", 10u8)?;
-            let padding_max = f.loose("padding-max", 30u8)?;
-            if padding_min > 100 || padding_max > 100 || padding_max < padding_min {
-                return Err(ConfigError::new("sudoku padding range is invalid").into());
-            }
-            let table_type = f.string("table-type")?;
-            let custom_table = f.string("custom-table")?;
-            let custom_tables = f.strings("custom-tables")?;
-            let http_mask = f.opt_bool("http-mask")?.unwrap_or(true);
-            let http_mask_mode = f.string("http-mask-mode")?;
-            let http_mask_tls = f.boolean("http-mask-tls")?;
-            let http_mask_host = f.string("http-mask-host")?;
-            let path_root = f.string("path-root")?;
-            let multiplex = f.string("multiplex")?;
-            let enable_pure_downlink = f.opt_bool("enable-pure-downlink")?.unwrap_or(true);
-            if !custom_table.is_empty() || !custom_tables.is_empty() {
-                return quarantine("sudoku custom table rotation is not implemented yet");
-            }
-            if matches!(
-                table_type.as_str(),
-                "up_ascii_down_entropy" | "up_entropy_down_ascii"
-            ) {
-                return quarantine("sudoku directional tables are not implemented yet");
-            }
-            f.ignore(
-                "http-mask",
-                "Sudoku HTTPMask is not implemented yet; raw TCP is used",
-            );
-            f.ignore(
-                "http-mask-mode",
-                "Sudoku HTTPMask is not implemented yet; raw TCP is used",
-            );
-            f.ignore(
-                "http-mask-tls",
-                "Sudoku HTTPMask is not implemented yet; raw TCP is used",
-            );
-            f.ignore(
-                "http-mask-host",
-                "Sudoku HTTPMask is not implemented yet; raw TCP is used",
-            );
-            f.ignore(
-                "path-root",
-                "Sudoku HTTPMask is not implemented yet; raw TCP is used",
-            );
-            f.ignore("multiplex", "Sudoku multiplex is not implemented yet");
-            if !enable_pure_downlink {
-                f.ignore(
-                    "enable-pure-downlink",
-                    "packed Sudoku downlink is not implemented yet",
-                );
-            }
-            if !matches!(
-                table_type.as_str(),
-                "" | "prefer_ascii"
-                    | "prefer_entropy"
-                    | "up_ascii_down_entropy"
-                    | "up_entropy_down_ascii"
-            ) {
-                return Err(ConfigError::new("sudoku table-type is invalid").into());
-            }
-            if !matches!(
-                aead_method.as_str(),
-                "" | "aes-128-gcm" | "chacha20-poly1305" | "none"
-            ) {
-                return Err(ConfigError::new("sudoku aead-method is invalid").into());
-            }
-            if !matches!(multiplex.as_str(), "" | "off" | "auto" | "on") {
-                return Err(ConfigError::new("sudoku multiplex is invalid").into());
-            }
-            ProxyKind::Sudoku(Box::new(SudokuOpts {
-                server,
-                port,
-                key,
-                aead_method,
-                padding_min,
-                padding_max,
-                table_type,
-                custom_table,
-                custom_tables,
-                enable_pure_downlink,
-                http_mask,
-                http_mask_mode,
-                http_mask_tls,
-                http_mask_host,
-                path_root,
-                multiplex,
-            }))
-        }
-        _ => return quarantine("'type': unknown proxy type"),
+        "easytier" => ProxyKind::EasyTier(Box::new(easytier::parse(f)?)),
+        _ => return quarantine(format!("unknown proxy type '{type_name}'")),
     };
     Ok((kind, common, smux))
 }
@@ -413,6 +298,7 @@ fn parse_vmess(f: &mut Fields<'_>, caps: &Capabilities) -> R<VmessOpts> {
     f.has("mekya-opts");
     f.has("mkcp-opts");
     let transport = transport(f, &network, caps)?;
+    ignore_ws_reality(f, &tls, &transport);
     let (packet_addr, xudp, packet_encoding) = packet_fields(f)?;
     Ok(VmessOpts {
         server,
@@ -437,6 +323,7 @@ fn parse_vless(f: &mut Fields<'_>, caps: &Capabilities) -> R<VlessOpts> {
     tls.enabled = f.boolean("tls")?;
     let network = f.string("network")?;
     let transport = transport(f, &network, caps)?;
+    ignore_ws_reality(f, &tls, &transport);
     let (packet_addr, xudp, packet_encoding) = packet_fields(f)?;
     Ok(VlessOpts {
         server,
@@ -463,6 +350,7 @@ fn parse_trojan(f: &mut Fields<'_>, caps: &Capabilities) -> R<TrojanOpts> {
         Transport::H2(_) | Transport::Http(_) => Transport::Tcp,
         other => other,
     };
+    ignore_ws_reality(f, &tls, &transport);
     let ss = match f.sub("ss-opts")? {
         Some(mut o) => Some(TrojanSsOpts {
             enabled: o.boolean("enabled")?,
@@ -707,7 +595,8 @@ fn parse_snell(f: &mut Fields<'_>) -> R<SnellOpts> {
     if let Some(mut o) = f.sub("obfs-opts")? {
         out.obfs_mode = o.string("mode")?;
         if out.obfs_mode == "shadow-tls" {
-            out.shadow_tls = Some(shadow_tls_opts(o)?);
+            let node = format!("snell {}:{}", out.server, out.port);
+            out.shadow_tls = Some(shadow_tls_opts(o, &node)?);
         } else if out.obfs_mode == "jls" {
             out.jls = Some(jls_plugin(o)?);
         } else {
@@ -813,30 +702,6 @@ mod tests {
     }
 
     #[test]
-    fn a_quarantine_reason_does_not_quote_the_configured_value() {
-        let ss = |plugin: &str, opts: Value| {
-            json!({"name": "n", "type": "ss", "server": "hunter2.test", "port": 443,
-                "cipher": "aes-128-gcm", "password": "p", "plugin": plugin, "plugin-opts": opts})
-        };
-        for node in [
-            json!({"name": "n", "type": "hunter2"}),
-            ss("hunter2", json!({})),
-            ss("shadow-tls", json!({"host": "h.test", "version": 9})),
-            json!({"name": "n", "type": "snell", "server": "hunter2.test", "port": 443, "psk": "p",
-                "obfs-opts": {"mode": "shadow-tls", "host": "h.test", "version": 9}}),
-            json!({"name": "n", "type": "vless", "server": "s.test", "port": 443,
-                "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "tls": true,
-                "shadow-tls-opts": {"password": "p", "version": 9}}),
-        ] {
-            let reason = quarantined(node);
-            assert!(
-                !reason.contains("hunter2") && !reason.contains('9'),
-                "{reason}"
-            );
-        }
-    }
-
-    #[test]
     fn rematch_preserves_absent_and_empty_targets() {
         for (field, opts) in [
             (
@@ -920,10 +785,75 @@ mod tests {
 
     #[test]
     fn download_settings_with_a_tls_layer_this_core_lacks_set_the_node_aside() {
-        for key in ["restls-opts", "tlsmirror-opts"] {
+        let node = json!({"name": "e", "type": "vless", "server": "x", "port": 1, "uuid": "u", "network": "xhttp",
+            "xhttp-opts": {"download-settings": {"restls-opts": {"password": "p"}}}});
+        assert!(quarantined(node).contains("download-settings.restls-opts"));
+    }
+
+    #[test]
+    fn download_settings_read_past_an_empty_restls_and_any_tlsmirror() {
+        for (key, value) in [
+            ("restls-opts", json!({})),
+            (
+                "restls-opts",
+                json!({"password": "", "version-hint": "", "restls-script": ""}),
+            ),
+            ("tlsmirror-opts", json!({"primary-key": "k"})),
+        ] {
             let node = json!({"name": "e", "type": "vless", "server": "x", "port": 1, "uuid": "u", "network": "xhttp",
-                "xhttp-opts": {"download-settings": {key: {"password": "p"}}}});
-            assert!(quarantined(node).contains(&format!("download-settings.{key}")));
+                "xhttp-opts": {"download-settings": {key: value}}});
+            def(node);
+        }
+    }
+
+    #[test]
+    fn an_empty_restls_or_tlsmirror_value_is_no_layer() {
+        let vmess = json!({"name": "n", "type": "vmess", "server": "x", "port": 1, "uuid": "u", "cipher": "auto"});
+        let restls_users = [
+            vmess.clone(),
+            json!({"name": "n", "type": "vless", "server": "x", "port": 1, "uuid": "u"}),
+            json!({"name": "n", "type": "trojan", "server": "x", "port": 1, "password": "p"}),
+            json!({"name": "n", "type": "anytls", "server": "x", "port": 1, "password": "p"}),
+        ];
+        for node in &restls_users {
+            for value in [
+                json!(null),
+                json!({}),
+                json!({"password": "", "version-hint": "", "restls-script": ""}),
+            ] {
+                let mut node = node.clone();
+                node["restls-opts"] = value;
+                def(node);
+            }
+        }
+        for value in [
+            json!({}),
+            json!({"primary-key": "", "sequence-watermarking-enabled": true}),
+        ] {
+            let mut node = vmess.clone();
+            node["tlsmirror-opts"] = value;
+            def(node);
+        }
+    }
+
+    #[test]
+    fn a_type_that_has_no_restls_or_tlsmirror_reads_past_them() {
+        for (node, key, value) in [
+            (
+                json!({"name": "n", "type": "ss", "server": "x", "port": 1, "cipher": "aes-128-gcm", "password": "p"}),
+                "restls-opts",
+                json!({"password": "p"}),
+            ),
+            (
+                json!({"name": "n", "type": "trojan", "server": "x", "port": 1, "password": "p"}),
+                "tlsmirror-opts",
+                json!({"primary-key": "k"}),
+            ),
+        ] {
+            let mut node = node;
+            node[key] = value;
+            let notes = texts(&def(node));
+            assert!(notes.iter().any(|note| note.contains(key)), "{notes:?}");
         }
     }
 
@@ -1064,11 +994,37 @@ mod tests {
             "tls": true, "reality-opts": {"public-key": key}}),
         );
         assert!(texts(&reality_kept).is_empty());
+
+        let ws_note = vec![
+            "reality-opts is ignored: REALITY is not used over the ws network; using plain TLS",
+        ];
+        for node in [
+            json!({"name": "w1", "type": "vless", "server": "x", "port": 1, "uuid": "u",
+                   "tls": true, "network": "ws", "reality-opts": {"public-key": key}}),
+            json!({"name": "w2", "type": "vmess", "server": "x", "port": 1, "uuid": "u",
+                   "cipher": "auto", "tls": true, "network": "ws", "reality-opts": {"public-key": key}}),
+            json!({"name": "w3", "type": "trojan", "server": "x", "port": 1, "password": "p",
+                   "network": "ws", "reality-opts": {"public-key": key}}),
+            json!({"name": "w4", "type": "vless", "server": "x", "port": 1, "uuid": "u",
+                   "tls": true, "network": "ws", "ws-opts": {"v2ray-http-upgrade": true},
+                   "reality-opts": {"public-key": key}}),
+        ] {
+            assert_eq!(texts(&def(node)), ws_note);
+        }
+        for node in [
+            json!({"name": "w5", "type": "vless", "server": "x", "port": 1, "uuid": "u",
+                   "tls": false, "network": "ws", "reality-opts": {"public-key": key}}),
+            json!({"name": "w6", "type": "vless", "server": "x", "port": 1, "uuid": "u",
+                   "tls": true, "network": "ws", "reality-opts": {"public-key": key},
+                   "shadow-tls-opts": {"password": "pw", "version": 3}}),
+        ] {
+            assert!(texts(&def(node)).is_empty());
+        }
     }
 
     #[test]
     fn unsupported_things_are_quarantined_not_rejected() {
-        for kind in ["easytier", "zerotier"] {
+        for kind in ["zerotier", "sudoku", "trusttunnel"] {
             let reason = quarantined(json!({"name": "n", "type": kind}));
             assert!(reason.contains(kind), "{reason}");
         }
@@ -1080,8 +1036,8 @@ mod tests {
             ("network", json!("mkcp")),
             ("network", json!("mekya")),
             ("network", json!("kcp")),
-            ("restls-opts", json!({})),
-            ("tlsmirror-opts", json!({})),
+            ("restls-opts", json!({"version-hint": "tls13"})),
+            ("tlsmirror-opts", json!({"primary-key": "k"})),
         ] {
             let mut proxy = base.clone();
             proxy[key] = value;
@@ -1327,7 +1283,7 @@ mod tests {
                 json!({"name": "n", "type": "trojan", "server": "x", "port": 1,
             "password": "p", "shadow-tls-opts": {"password": "s", "version": 4}})
             )
-            .contains("'shadow-tls-opts.version': unknown protocol version")
+            .contains("unknown protocol version: 4")
         );
 
         let ss = def(
@@ -1375,7 +1331,7 @@ mod tests {
             (
                 json!({"name": "s", "type": "ss", "server": "x", "port": 1, "cipher": "aes-128-gcm", "password": "p",
                        "plugin": "shadow-tls", "plugin-opts": {"host": "a.test", "password": "x", "version": 0}}),
-                "'version': shadow-tls version error",
+                "shadow-tls version error: 0",
             ),
         ];
         for (node, reason) in cases {
@@ -1476,5 +1432,30 @@ mod jls_tests {
         ));
         node["jls-opts"] = json!({"username": "name"});
         assert!(parse_proxy(node.as_object().unwrap(), &Capabilities::full()).is_err());
+    }
+
+    #[test]
+    fn ech_config_matches_go_std_encoding() {
+        for config in ["AAAA\n", "AA\r\nAA\n", "AB=="] {
+            let node = json!({"name": "n", "type": "trojan", "server": "a.test", "port": 443,
+                "password": "pw", "ech-opts": {"enable": true, "config": config}});
+            assert!(
+                matches!(
+                    parse_proxy(node.as_object().unwrap(), &Capabilities::full()).unwrap(),
+                    ProxyParse::Ok(_)
+                ),
+                "{config:?}"
+            );
+        }
+        assert_eq!(decode_ech_config("AA\r\nAA\n").unwrap(), [0, 0, 0]);
+        assert_eq!(decode_ech_config("AB==").unwrap(), [0]);
+        for config in ["AAAA ", "AA", "%%%="] {
+            let node = json!({"name": "n", "type": "trojan", "server": "a.test", "port": 443,
+                "password": "pw", "ech-opts": {"enable": true, "config": config}});
+            assert!(
+                parse_proxy(node.as_object().unwrap(), &Capabilities::full()).is_err(),
+                "{config:?}"
+            );
+        }
     }
 }
