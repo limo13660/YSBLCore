@@ -1,3 +1,9 @@
+#![allow(
+    clippy::indexing_slicing,
+    clippy::needless_borrows_for_generic_args,
+    reason = "Sudoku uses fixed-width protocol tables validated by construction"
+)]
+
 mod crypto;
 mod go_rng;
 mod stream;

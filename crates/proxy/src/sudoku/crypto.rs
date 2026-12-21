@@ -8,17 +8,20 @@ type HmacSha256 = Hmac<Sha256>;
 
 pub(super) const HEADER: usize = 12;
 
+fn hmac(key: &[u8]) -> HmacSha256 {
+    <HmacSha256 as hmac::digest::KeyInit>::new_from_slice(key)
+        .unwrap_or_else(|_| unreachable!("HMAC-SHA256 accepts every key length"))
+}
+
 pub(super) fn hkdf_expand(salt: &[u8], input: &[u8], info: &[u8], length: usize) -> Vec<u8> {
-    let mut extract = <HmacSha256 as hmac::digest::KeyInit>::new_from_slice(salt)
-        .expect("HMAC accepts every key length");
+    let mut extract = hmac(salt);
     extract.update(input);
     let prk = extract.finalize().into_bytes();
     let mut output = Vec::with_capacity(length);
     let mut previous = Vec::new();
     let mut counter = 1u8;
     while output.len() < length {
-        let mut mac = <HmacSha256 as hmac::digest::KeyInit>::new_from_slice(&prk)
-            .expect("HMAC accepts every key length");
+        let mut mac = hmac(&prk);
         mac.update(&previous);
         mac.update(info);
         mac.update(&[counter]);
@@ -35,8 +38,7 @@ fn expand_prk(prk: &[u8], info: &[u8], length: usize) -> Vec<u8> {
     let mut previous = Vec::new();
     let mut counter = 1u8;
     while output.len() < length {
-        let mut mac = <HmacSha256 as hmac::digest::KeyInit>::new_from_slice(prk)
-            .expect("HMAC accepts every key length");
+        let mut mac = hmac(prk);
         mac.update(&previous);
         mac.update(info);
         mac.update(&[counter]);
@@ -68,8 +70,7 @@ pub(super) fn session_bases(seed: &str, shared: &[u8], nonce: &[u8; 16]) -> (Vec
 }
 
 fn epoch_key(base: &[u8], epoch: u32, method: &str) -> [u8; 32] {
-    let mut mac = <HmacSha256 as hmac::digest::KeyInit>::new_from_slice(base)
-        .expect("HMAC accepts every key length");
+    let mut mac = hmac(base);
     mac.update(b"sudoku-record:");
     mac.update(method.as_bytes());
     mac.update(&epoch.to_be_bytes());
