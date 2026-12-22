@@ -1162,10 +1162,9 @@ mod tests {
 
     #[test]
     fn unsupported_things_are_quarantined_not_rejected() {
-        for kind in ["zerotier"] {
-            let reason = quarantined(json!({"name": "n", "type": kind}));
-            assert!(reason.contains(kind), "{reason}");
-        }
+        let kind = "zerotier";
+        let reason = quarantined(json!({"name": "n", "type": kind}));
+        assert!(reason.contains(kind), "{reason}");
         assert!(matches!(
             parse(json!({
                 "name": "sudoku",
